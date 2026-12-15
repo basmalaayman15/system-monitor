@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sysmon Dashboard</title>
+<style>
+  :root {
+    --bg:#0f1218; --panel:#171b24; --panel2:#1d222d; --line:#2a303d;
+    --text:#e6e9ef; --muted:#8b93a5;
+    --cpu:#f5a524; --mem:#4cc2ff; --swap:#d9548e; --ok:#3ecf8e; --warn:#f5a524; --bad:#ef5350;
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  header { display:flex; flex-wrap:wrap; gap:12px 24px; align-items:center;
+           padding:14px 20px; border-bottom:1px solid var(--line); background:var(--panel); }
+  header h1 { font-size:16px; margin:0; font-weight:650; letter-spacing:.2px; }
+  .meta { color:var(--muted); display:flex; flex-wrap:wrap; gap:4px 18px; }
+  .meta b { color:var(--text); font-weight:600; }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--muted); display:inline-block; margin-right:6px; }
+  .dot.live { background:var(--ok); } .dot.err { background:var(--bad); }
+  main { padding:16px 20px 28px; max-width:1200px; margin:0 auto; }
+  #banner { display:none; margin-bottom:14px; padding:10px 14px; border-radius:8px;
+            background:#3a1d1f; border:1px solid #7a2b30; color:#ffb4b0; }
+  #banner.show { display:block; }
+  #notes { color:var(--warn); font-size:13px; margin:0 0 10px; min-height:0; }
+  .gauges { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:14px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .card h2 { margin:0 0 8px; font-size:12px; text-transform:uppercase; letter-spacing:.8px; color:var(--muted); font-weight:600; }
+  .gauge { display:flex; align-items:center; gap:14px; }
+  .gauge svg { flex:none; }
+  .gauge .big { font-size:26px; font-weight:650; font-variant-numeric:tabular-nums; }
+  .gauge .sub { color:var(--muted); font-size:12.5px; }
+  .ring-bg { stroke:var(--panel2); } 
+  .row2 { display:grid; grid-template-columns:2fr 1fr; gap:14px; margin-top:14px; }
+  @media (max-width:820px) { .row2 { grid-template-columns:1fr; } }
+  .cores { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:6px 14px; margin-top:10px; }
+  .core { font-size:12px; color:var(--muted); }
+  .bar { height:7px; border-radius:4px; background:var(--panel2); overflow:hidden; margin-top:3px; }
+  .bar > i { display:block; height:100%; width:0; background:var(--cpu); transition:width .4s; }
+  .tasks { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; }
+  .tasks div { background:var(--panel2); border-radius:8px; padding:8px 10px; }
+  .tasks b { display:block; font-size:20px; font-variant-numeric:tabular-nums; }
+  .tasks span { color:var(--muted); font-size:12px; }
+  .controls { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:end; margin:18px 0 10px; }
+  label { display:flex; flex-direction:column; font-size:12px; color:var(--muted); gap:4px; }
+  select, input, button { background:var(--panel2); color:var(--text); border:1px solid var(--line);
+         border-radius:7px; padding:6px 10px; font:inherit; }
+  input[type=search] { min-width:200px; }
+  button { cursor:pointer; } button:hover { border-color:#47506a; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline:2px solid var(--mem); outline-offset:1px; }
+  .tablewrap { overflow:auto; border:1px solid var(--line); border-radius:10px; background:var(--panel); }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  th, td { padding:6px 12px; text-align:right; white-space:nowrap; }
+  th { position:sticky; top:0; background:var(--panel2); color:var(--muted); font-size:12px; font-weight:600;
+       cursor:pointer; user-select:none; }
+  th:hover { color:var(--text); } th.active { color:var(--cpu); }
+  td.name, th.name { text-align:left; width:100%; }
+  tbody tr:nth-child(even) { background:#141822; }
+  tbody tr.hot td { color:#ffd9a0; }
+  td.st { text-align:center; } td.empty { text-align:center; color:var(--muted); padding:22px; }
+  footer { color:var(--muted); font-size:12px; margin-top:12px; }
+  svg text { fill:var(--text); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Sysmon Dashboard</h1>
+  <div class="meta">
+    <span><span id="dot" class="dot"></span><span id="status">connecting…</span></span>
+    <span>Host <b id="host">–</b></span>
+    <span>Uptime <b id="uptime">–</b></span>
+    <span>Load <b id="load">–</b></span>
+  </div>
+</header>
+<main>
+  <div id="banner" role="alert"></div>
+  <p id="notes"></p>
+
+  <section class="gauges" aria-label="Resource usage">
+    <div class="card"><h2>CPU</h2>
+      <div class="gauge"><svg id="g-cpu" width="96" height="96" viewBox="0 0 96 96"></svg>
+        <div><div class="big" id="v-cpu">–</div><div class="sub" id="s-cpu">&nbsp;</div></div></div></div>
+    <div class="card"><h2>Memory</h2>
+      <div class="gauge"><svg id="g-mem" width="96" height="96" viewBox="0 0 96 96"></svg>
+        <div><div class="big" id="v-mem">–</div><div class="sub" id="s-mem">&nbsp;</div></div></div></div>
+    <div class="card"><h2>Swap</h2>
+      <div class="gauge"><svg id="g-swap" width="96" height="96" viewBox="0 0 96 96"></svg>
+        <div><div class="big" id="v-swap">–</div><div class="sub" id="s-swap">&nbsp;</div></div></div></div>
+  </section>
+
+  <section class="row2">
+    <div class="card"><h2>CPU / memory history (last 60 samples)</h2>
+      <svg id="hist" viewBox="0 0 600 110" width="100%" height="110" preserveAspectRatio="none" role="img"
+           aria-label="History chart"></svg>
+      <div class="cores" id="cores"></div>
+    </div>
+    <div class="card"><h2>Tasks</h2>
+      <div class="tasks">
+        <div><b id="t-total">–</b><span>total</span></div>
+        <div><b id="t-run">–</b><span>running</span></div>
+        <div><b id="t-sleep">–</b><span>sleeping</span></div>
+        <div><b id="t-zomb">–</b><span>zombie / stopped</span></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="controls">
+    <label>Refresh every
+      <select id="interval"><option value="0.5">0.5 s</option><option value="1" selected>1 s</option>
+        <option value="2">2 s</option><option value="5">5 s</option></select></label>
+    <label>Rows
+      <select id="top"><option>10</option><option>25</option><option>50</option><option>100</option>
+        <option value="0">All</option></select></label>
+    <label>Sort by
+      <select id="sort"><option value="cpu">CPU %</option><option value="mem">Memory</option>
+        <option value="pid">PID</option></select></label>
+    <label>Filter by name<input id="filter" type="search" placeholder="e.g. python"></label>
+    <button id="pause" type="button">Pause</button>
+  </div>
+
+  <div class="tablewrap">
+    <table>
+      <thead><tr>
+        <th data-sort="pid">PID</th><th>S</th><th>Thr</th>
+        <th data-sort="cpu">CPU %</th><th data-sort="mem">MEM %</th><th>RSS</th><th class="name">Name</th>
+      </tr></thead>
+      <tbody id="rows"><tr><td class="empty" colspan="7">Waiting for data…</td></tr></tbody>
+    </table>
+  </div>
+  <footer>Data comes from the <code>sysmon</code> C program reading <code>/proc</code>.
+    Process CPU: 100 % = one fully busy core.</footer>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const HIST = 60;
+const hist = { cpu: [], mem: [] };
+let paused = false, timer = null, lastRows = [], sortKey = "cpu";
+
+function colorFor(p) { return p >= 85 ? "var(--bad)" : p >= 60 ? "var(--warn)" : null; }
+
+function ring(svg, pct, base) {
+  const r = 38, c = 2 * Math.PI * r, v = pct == null ? 0 : Math.max(0, Math.min(100, pct));
+  const col = colorFor(v) || base;
+  svg.innerHTML =
+    `<circle class="ring-bg" cx="48" cy="48" r="${r}" fill="none" stroke-width="10"/>` +
+    `<circle cx="48" cy="48" r="${r}" fill="none" stroke="${col}" stroke-width="10" stroke-linecap="round"
+       stroke-dasharray="${(c * v / 100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 48 48)"/>`;
+}
+
+function kb(n) {
+  let v = n, u = ["KiB","MiB","GiB","TiB"], i = 0;
+  while (v >= 1024 && i < 3) { v /= 1024; i++; }
+  return v.toFixed(i ? 1 : 0) + " " + u[i];
+}
+function uptime(s) {
+  s = Math.floor(s); const d = Math.floor(s/86400), h = Math.floor(s%86400/3600),
+        m = Math.floor(s%3600/60), x = s%60, p = n => String(n).padStart(2,"0");
+  return (d ? d + "d " : "") + `${p(h)}:${p(m)}:${p(x)}`;
+}
+const pct1 = x => x == null ? "N/A" : x.toFixed(1) + "%";
+
+function spark(el, series, colors) {
+  const W = 600, H = 110;
+  let out = "";
+  [25, 50, 75].forEach(g => out += `<line x1="0" x2="${W}" y1="${H - g*H/100}" y2="${H - g*H/100}" stroke="#2a303d" stroke-width="1" vector-effect="non-scaling-stroke"/>`);
+  series.forEach((s, k) => {
+    if (s.length < 2) return;
+    const pts = s.map((v, i) => `${(i * W / (HIST - 1)).toFixed(1)},${(H - Math.min(100, v) * H / 100).toFixed(1)}`).join(" ");
+    out += `<polyline points="${pts}" fill="none" stroke="${colors[k]}" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+  });
+  el.innerHTML = out;
+}
+
+function renderCores(cpu) {
+  const box = $("cores");
+  box.replaceChildren();
+  if (!cpu) return;
+  cpu.cores.forEach((v, i) => {
+    const d = document.createElement("div"); d.className = "core";
+    d.textContent = `core ${i} · ${v.toFixed(0)}%`;
+    const b = document.createElement("div"); b.className = "bar";
+    const f = document.createElement("i"); f.style.width = v + "%";
+    f.style.background = colorFor(v) || "var(--cpu)";
+    b.appendChild(f); d.appendChild(b); box.appendChild(d);
+  });
+}
+
+function renderRows() {
+  const q = $("filter").value.trim().toLowerCase();
+  const rows = lastRows.filter(p => !q || p.name.toLowerCase().includes(q) || String(p.pid) === q);
+  const body = $("rows");
+  body.replaceChildren();
+  if (!rows.length) {
+    const tr = document.createElement("tr"), td = document.createElement("td");
+    td.className = "empty"; td.colSpan = 7;
+    td.textContent = lastRows.length ? "No process matches the filter." : "No process data available.";
+    tr.appendChild(td); body.appendChild(tr); return;
+  }
+  for (const p of rows) {
+    const tr = document.createElement("tr");
+    if (p.cpu_percent >= 50) tr.className = "hot";
+    const cells = [p.pid, p.state, p.threads, p.cpu_percent.toFixed(1), p.mem_percent.toFixed(1), kb(p.rss_kb), p.name];
+    cells.forEach((v, i) => {
+      const td = document.createElement("td");
+      td.textContent = v;                       // textContent: names are untrusted
+      if (i === 1) td.className = "st"; if (i === 6) td.className = "name";
+      tr.appendChild(td);
+    });
+    body.appendChild(tr);
+  }
+}
+
+function showError(msg) {
+  const b = $("banner");
+  b.textContent = msg || ""; b.classList.toggle("show", !!msg);
+  $("dot").className = "dot" + (msg ? " err" : "");
+  if (msg) $("status").textContent = "disconnected";
+}
+
+function render(res) {
+  if (res.status === "error") return showError(res.error);
+  if (res.status === "starting") { showError(""); $("status").textContent = "starting…"; return; }
+  showError("");
+  $("dot").className = "dot live";
+  $("status").textContent = paused ? "paused" : "live";
+  const d = res.data;
+  $("host").textContent = d.host;
+  $("uptime").textContent = d.uptime_sec == null ? "N/A" : uptime(d.uptime_sec);
+  $("load").textContent = d.loadavg ? `${d.loadavg.one} ${d.loadavg.five} ${d.loadavg.fifteen}` : "N/A";
+
+  ring($("g-cpu"), d.cpu && d.cpu.percent, "var(--cpu)");
+  $("v-cpu").textContent = d.cpu ? pct1(d.cpu.percent) : "N/A";
+  $("s-cpu").textContent = d.cpu ? d.cpu.ncores + " cores" : "stat unavailable";
+
+  ring($("g-mem"), d.memory && d.memory.used_percent, "var(--mem)");
+  $("v-mem").textContent = d.memory ? pct1(d.memory.used_percent) : "N/A";
+  $("s-mem").textContent = d.memory ? `${kb(d.memory.used_kb)} / ${kb(d.memory.total_kb)}` : "meminfo unavailable";
+
+  ring($("g-swap"), d.swap && d.swap.used_percent, "var(--swap)");
+  $("v-swap").textContent = d.swap ? pct1(d.swap.used_percent) : "none";
+  $("s-swap").textContent = d.swap ? `${kb(d.swap.used_kb)} / ${kb(d.swap.total_kb)}` : "no swap configured";
+
+  if (!paused) {
+    if (d.cpu) hist.cpu.push(d.cpu.percent);
+    if (d.memory) hist.mem.push(d.memory.used_percent);
+    for (const k in hist) while (hist[k].length > HIST) hist[k].shift();
+    spark($("hist"), [hist.cpu, hist.mem], ["#f5a524", "#4cc2ff"]);
+  }
+  renderCores(d.cpu);
+
+  const t = d.tasks;
+  $("t-total").textContent = t ? t.total : "N/A";
+  $("t-run").textContent = t ? t.running : "N/A";
+  $("t-sleep").textContent = t ? t.sleeping : "N/A";
+  $("t-zomb").textContent = t ? `${t.zombie} / ${t.stopped}` : "N/A";
+
+  $("notes").textContent = d.errors.length ? "Some data is unavailable: " + d.errors.join("; ") : "";
+  lastRows = d.processes;
+  renderRows();
+}
+
+async function poll() {
+  try {
+    const r = await fetch("/api/stats", { cache: "no-store" });
+    render(await r.json());
+  } catch (e) {
+    showError("Cannot reach the dashboard server: " + e.message);
+  }
+}
+
+function schedule() {
+  clearInterval(timer);
+  if (!paused) timer = setInterval(poll, Math.max(500, parseFloat($("interval").value) * 1000));
+}
+
+async function pushConfig() {
+  const body = JSON.stringify({ interval: +$("interval").value, top: +$("top").value, sort: $("sort").value });
+  try {
+    const r = await fetch("/api/config", { method: "POST", body, headers: { "Content-Type": "application/json" } });
+    const j = await r.json();
+    if (!r.ok) showError("Rejected: " + j.error); else { showError(""); setTimeout(poll, 300); }
+  } catch (e) { showError("Cannot reach the dashboard server: " + e.message); }
+  schedule();
+}
+
+["interval", "top", "sort"].forEach(id => $(id).addEventListener("change", () => {
+  sortKey = $("sort").value; markSort(); pushConfig();
+}));
+$("filter").addEventListener("input", renderRows);
+$("pause").addEventListener("click", () => {
+  paused = !paused; $("pause").textContent = paused ? "Resume" : "Pause";
+  $("status").textContent = paused ? "paused" : "live"; schedule(); if (!paused) poll();
+});
+function markSort() { document.querySelectorAll("th[data-sort]").forEach(th => th.classList.toggle("active", th.dataset.sort === sortKey)); }
+document.querySelectorAll("th[data-sort]").forEach(th => th.addEventListener("click", () => {
+  sortKey = th.dataset.sort; $("sort").value = sortKey; markSort(); pushConfig();
+}));
+
+$("top").value = "25"; markSort(); poll(); schedule();
+</script>
+</body>
+</html>
